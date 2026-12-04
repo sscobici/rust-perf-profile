@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Rust Library PR Performance Dashboard</title>
+  <style>
+    :root {
+      --bg: #0d1117;
+      --panel: #161b22;
+      --border: #30363d;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --accent: #58a6ff;
+      --good: #3fb950;
+      --bad: #f85149;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 24px;
+    }
+    .container { max-width: 1120px; margin: 0 auto; }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+      margin-bottom: 24px;
+    }
+    h1 { margin: 0; font-size: 1.5rem; }
+    .subtitle { color: var(--muted); font-size: 0.9rem; margin-top: 4px; }
+    .controls { display: flex; gap: 12px; align-items: center; }
+    select {
+      background: var(--panel);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px 12px;
+      font-size: 0.9rem;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 16px;
+      margin-bottom: 24px;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 16px;
+    }
+    .card-label { color: var(--muted); font-size: 0.8rem; text-transform: uppercase; }
+    .card-value { font-size: 1.4rem; font-weight: 600; margin-top: 6px; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+      margin-bottom: 24px;
+    }
+    th, td {
+      padding: 12px 14px;
+      text-align: left;
+      border-bottom: 1px solid var(--border);
+      font-size: 0.92rem;
+    }
+    th { color: var(--muted); font-weight: 600; background: #1c2129; }
+    tr:last-child td { border-bottom: none; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 600;
+    }
+    .badge-pr { background: rgba(88, 166, 255, 0.15); color: var(--accent); }
+    .badge-main { background: rgba(139, 148, 158, 0.15); color: var(--muted); }
+    .delta-good { color: var(--good); font-weight: 600; }
+    .delta-bad { color: var(--bad); font-weight: 600; }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>Rust Library Performance Dashboard</h1>
+        <div class="subtitle" id="meta">Loading runs...</div>
+      </div>
+      <div class="controls">
+        <label for="runSelect">Compare Run:</label>
+        <select id="runSelect"></select>
+      </div>
+    </header>
+
+    <div class="grid" id="summaryCards"></div>
+
+    <h2>Benchmark Comparison vs. Latest Main</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Benchmark</th>
+          <th class="num">Selected Mean (µs)</th>
+          <th class="num">Main Baseline (µs)</th>
+          <th class="num">Delta vs Main</th>
+        </tr>
+      </thead>
+      <tbody id="benchTableBody"></tbody>
+    </table>
+
+    <h2>Recent Runs</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>PR / Branch</th>
+          <th>Commit</th>
+          <th>Timestamp</th>
+          <th>Action</th>
+        </tr>
+      </thead>
+      <tbody id="runsTableBody"></tbody>
+    </table>
+  </div>
+
+  <script>
+    async function init() {
+      const res = await fetch('./data/index.json?t=' + Date.now());
+      if (!res.ok) {
+        document.getElementById('meta').textContent = 'No data/index.json found yet. Trigger a benchmark run first.';
+        return;
+      }
+      const { runs = [] } = await res.json();
+      if (!runs.length) {
+        document.getElementById('meta').textContent = 'No benchmark runs recorded yet.';
+        return;
+      }
+
+      const mainRun = runs.find(r => r.ref_type === 'main') || runs[0];
+      const mainMap = new Map((mainRun.benchmarks || []).map(b => [b.name, b.mean_us]));
+
+      const select = document.getElementById('runSelect');
+      select.innerHTML = runs.map((r, idx) => {
+        const tag = r.ref_type === 'pr' ? `PR #${r.pr_number} (${r.branch})` : `main (${r.commit_sha.slice(0, 7)})`;
+        return `<option value="${idx}">${tag} — ${r.timestamp}</option>`;
+      }).join('');
+
+      function render(selectedIdx) {
+        const current = runs[selectedIdx];
+        document.getElementById('meta').textContent =
+          `Repository: ${current.repo} • Baseline main commit: ${mainRun.commit_sha.slice(0, 7)}`;
+
+        document.getElementById('summaryCards').innerHTML = `
+          <div class="card">
+            <div class="card-label">Selected Run</div>
+            <div class="card-value">${current.ref_type === 'pr' ? 'PR #' + current.pr_number : 'main'}</div>
+          </div>
+          <div class="card">
+            <div class="card-label">Commit</div>
+            <div class="card-value"><a href="${current.commit_url}" target="_blank">${current.commit_sha.slice(0, 7)}</a></div>
+          </div>
+          <div class="card">
+            <div class="card-label">Benchmarks Tracked</div>
+            <div class="card-value">${(current.benchmarks || []).length}</div>
+          </div>
+          <div class="card">
+            <div class="card-label">Recorded Runs</div>
+            <div class="card-value">${runs.length}</div>
+          </div>
+        `;
+
+        const tbody = document.getElementById('benchTableBody');
+        tbody.innerHTML = (current.benchmarks || []).map(b => {
+          const base = mainMap.get(b.name);
+          let deltaHtml = '<span class="subtitle">—</span>';
+          if (typeof base === 'number' && base > 0) {
+            const pct = ((b.mean_us - base) / base) * 100;
+            const sign = pct > 0 ? '+' : '';
+            // Lower execution time is faster (good), higher time is slower (bad)
+            const cls = pct <= 0 ? 'delta-good' : 'delta-bad';
+            deltaHtml = `<span class="${cls}">${sign}${pct.toFixed(2)}%</span>`;
+          }
+          return `
+            <tr>
+              <td><code>${b.name}</code></td>
+              <td class="num">${b.mean_us.toFixed(4)}</td>
+              <td class="num">${typeof base === 'number' ? base.toFixed(4) : '—'}</td>
+              <td class="num">${deltaHtml}</td>
+            </tr>
+          `;
+        }).join('');
+      }
+
+      select.addEventListener('change', e => render(Number(e.target.value)));
+      render(0);
+
+      document.getElementById('runsTableBody').innerHTML = runs.map(r => {
+        const badge = r.ref_type === 'pr'
+          ? `<span class="badge badge-pr">PR #${r.pr_number}</span>`
+          : `<span class="badge badge-main">main</span>`;
+        const label = r.pr_title ? `${r.pr_title} (<code>${r.branch}</code>)` : `<code>${r.branch}</code>`;
+        return `
+          <tr>
+            <td>${badge}</td>
+            <td>${label}</td>
+            <td><a href="${r.commit_url}" target="_blank">${r.commit_sha.slice(0, 7)}</a></td>
+            <td>${r.timestamp}</td>
+            <td><a href="${r.run_url}" target="_blank">Logs</a></td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    init();
+  </script>
+</body>
+</html>
